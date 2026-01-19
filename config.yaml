@@ -1,0 +1,32 @@
+# Orderflow Analytics Engine Configuration
+
+# Exchange & Symbol
+exchange: binance
+symbol: btcusdt
+
+# WebSocket endpoints (Binance Futures public streams)
+websocket:
+  trade_stream: "wss://fstream.binance.com/ws/btcusdt@aggTrade"
+  orderbook_stream: "wss://fstream.binance.com/ws/btcusdt@depth20@100ms"
+
+# Orderbook settings
+orderbook_depth: 20
+
+# Rolling window sizes (in seconds)
+windows:
+  - 1
+  - 5
+  - 30
+  - 60
+
+# Signal detection thresholds
+thresholds:
+  delta_threshold: 250000        # Minimum delta (USD notional) to trigger absorption
+  range_threshold: 10.0          # Maximum price movement (USD) for absorption
+  volume_spike_multiplier: 3.0   # Volume > avg * multiplier = spike
+  liquidity_change_threshold: 0.2  # 20% change threshold for liquidity stability
+
+# Logging configuration
+logging:
+  level: INFO
+  format: "%(asctime)s | %(levelname)s | %(name)s | %(message)s"
