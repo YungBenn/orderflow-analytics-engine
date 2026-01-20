@@ -15,6 +15,7 @@ from ingestion import OrderBookStreamClient, TradeStreamClient
 from normalization import parse_binance_orderbook, parse_binance_trade
 from signals import SignalEngine
 from state import WindowManager
+from tracking import JSONLWriter, OutcomeTracker, SummaryReporter
 from utils import load_config, setup_logging
 
 logger: logging.Logger | None = None
@@ -32,6 +33,8 @@ async def process_trades(
     trade_client: TradeStreamClient,
     window_manager: WindowManager,
     signal_engine: SignalEngine,
+    outcome_tracker: OutcomeTracker | None,
+    summary_reporter: SummaryReporter | None,
 ) -> None:
     """
     Process trade stream and evaluate signals.
@@ -41,6 +44,7 @@ async def process_trades(
     2. Parses incoming trade messages
     3. Adds trades to rolling windows
     4. Periodically evaluates signals across all windows
+    5. Tracks signal outcomes and generates random control signals
     """
     await trade_client.connect()
 
@@ -57,6 +61,10 @@ async def process_trades(
             window_manager.add_trade(trade)
             trade_count += 1
 
+            # Update outcome tracker with every trade for MFE/MAE
+            if outcome_tracker:
+                outcome_tracker.update_price(trade)
+
             # Periodic signal evaluation
             if trade.timestamp - last_eval_time >= eval_interval:
                 last_eval_time = trade.timestamp
@@ -64,7 +72,16 @@ async def process_trades(
 
                 for window_size, stats in all_stats.items():
                     if stats:
-                        signal_engine.evaluate(stats)
+                        signals = signal_engine.evaluate(stats)
+
+                        # Track emitted signals for outcome measurement
+                        if outcome_tracker:
+                            for sig in signals:
+                                outcome_tracker.track_real_signal(sig)
+
+                # Check for periodic summary reporting
+                if summary_reporter:
+                    summary_reporter.check_and_report(trade.timestamp)
 
                 # Log progress periodically
                 if trade_count % 500 == 0 and logger:
@@ -128,6 +145,16 @@ async def run() -> None:
     logger.info(f"Windows: {config.windows}s")
     logger.info(f"Delta threshold: {config.thresholds.delta_threshold:,.0f}")
     logger.info(f"Price range threshold: {config.thresholds.range_threshold}")
+
+    # Log tracking configuration
+    if config.tracking.enabled:
+        logger.info("Outcome tracking: ENABLED")
+        logger.info(f"  Horizons: {config.tracking.horizons}s")
+        logger.info(f"  Output: {config.tracking.output_dir}")
+        logger.info(f"  Summary interval: {config.tracking.summary_interval_seconds}s")
+    else:
+        logger.info("Outcome tracking: DISABLED")
+
     logger.info("=" * 60)
 
     # Initialize components
@@ -136,6 +163,48 @@ async def run() -> None:
     window_manager = WindowManager(config.windows)
     signal_engine = SignalEngine(config.thresholds)
 
+    # Initialize tracking components
+    outcome_tracker: OutcomeTracker | None = None
+    summary_reporter: SummaryReporter | None = None
+    jsonl_writer: JSONLWriter | None = None
+
+    if config.tracking.enabled:
+        # Create JSONL writer
+        jsonl_writer = JSONLWriter(
+            output_dir=config.tracking.output_dir,
+            symbol=config.symbol,
+        )
+
+        # Create summary reporter
+        summary_reporter = SummaryReporter(
+            report_interval_seconds=config.tracking.summary_interval_seconds,
+        )
+
+        # Create outcome tracker with callbacks
+        def on_signal_complete(record):
+            """Callback when a signal completes all horizons."""
+            jsonl_writer.write_record(record)
+            summary_reporter.add_completed_signal(record)
+
+        outcome_tracker = OutcomeTracker(
+            symbol=config.symbol,
+            on_signal_complete=on_signal_complete,
+        )
+
+        # Configure Poisson generator from config
+        outcome_tracker.poisson_generator.lambda_estimator.warmup_signals = (
+            config.tracking.poisson_warmup_signals
+        )
+        outcome_tracker.poisson_generator.lambda_estimator.ema_alpha = (
+            config.tracking.poisson_ema_alpha
+        )
+        outcome_tracker.poisson_generator.lambda_estimator.min_lambda = (
+            config.tracking.poisson_min_lambda
+        )
+        outcome_tracker.poisson_generator.lambda_estimator.max_lambda = (
+            config.tracking.poisson_max_lambda
+        )
+
     # Setup signal handlers for graceful shutdown
     signal.signal(signal.SIGINT, handle_shutdown)
     signal.signal(signal.SIGTERM, handle_shutdown)
@@ -143,7 +212,13 @@ async def run() -> None:
     # Run both streams concurrently
     try:
         await asyncio.gather(
-            process_trades(trade_client, window_manager, signal_engine),
+            process_trades(
+                trade_client,
+                window_manager,
+                signal_engine,
+                outcome_tracker,
+                summary_reporter,
+            ),
             process_orderbook(orderbook_client, signal_engine),
         )
     except asyncio.CancelledError:
@@ -151,6 +226,13 @@ async def run() -> None:
     finally:
         await trade_client.disconnect()
         await orderbook_client.disconnect()
+
+        # Cleanup tracking components
+        if summary_reporter:
+            summary_reporter.force_report()
+        if jsonl_writer:
+            jsonl_writer.close()
+
         logger.info("Orderflow Analytics Engine - Stopped")
 
 

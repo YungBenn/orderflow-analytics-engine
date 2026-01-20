@@ -1,5 +1,3 @@
-import time
-
 from normalization.models import MetricsSnapshot, TradeEvent
 
 
@@ -71,9 +69,17 @@ class OrderflowMetrics:
         return self._ask_volume / self._bid_volume
 
     def snapshot(self) -> MetricsSnapshot:
-        """Get current metrics snapshot."""
+        """
+        Get current metrics snapshot.
+
+        Raises ValueError if no trades have been processed.
+        Invariant: Never uses system time to preserve replay determinism.
+        """
+        if self._last_timestamp == 0.0:
+            raise ValueError("No trades processed yet - cannot create snapshot")
+
         return MetricsSnapshot(
-            timestamp=self._last_timestamp or time.time(),
+            timestamp=self._last_timestamp,
             price=self._last_price,
             bid_volume=self._bid_volume,
             ask_volume=self._ask_volume,

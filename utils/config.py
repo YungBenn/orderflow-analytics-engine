@@ -14,11 +14,26 @@ class ThresholdsConfig(BaseModel):
     range_threshold: float
     volume_spike_multiplier: float
     liquidity_change_threshold: float
+    signal_cooldown_seconds: float = 15.0
+    price_zone_percent: float = 0.001  # 0.1%
 
 
 class LoggingConfig(BaseModel):
     level: str
     format: str
+
+
+class TrackingConfig(BaseModel):
+    """Configuration for signal outcome tracking."""
+
+    enabled: bool = True
+    output_dir: str = "data/signals"
+    horizons: list[int] = [5, 15, 30, 60, 120]
+    poisson_warmup_signals: int = 10
+    poisson_ema_alpha: float = 0.1
+    poisson_min_lambda: float = 0.001
+    poisson_max_lambda: float = 0.5
+    summary_interval_seconds: float = 300.0
 
 
 class Config(BaseModel):
@@ -29,6 +44,7 @@ class Config(BaseModel):
     windows: list[int]
     thresholds: ThresholdsConfig
     logging: LoggingConfig
+    tracking: TrackingConfig = TrackingConfig()
 
 
 def load_config(path: str = "config.yaml") -> Config:

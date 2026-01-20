@@ -25,8 +25,21 @@ thresholds:
   range_threshold: 10.0          # Maximum price movement (USD) for absorption
   volume_spike_multiplier: 3.0   # Volume > avg * multiplier = spike
   liquidity_change_threshold: 0.2  # 20% change threshold for liquidity stability
+  signal_cooldown_seconds: 15.0  # Cooldown before same direction/zone emits new signal
+  price_zone_percent: 0.001      # Price zone width (0.1% = signals within 0.1% are grouped)
 
 # Logging configuration
 logging:
   level: INFO
   format: "%(asctime)s | %(levelname)s | %(name)s | %(message)s"
+
+# Signal outcome tracking configuration
+tracking:
+  enabled: true
+  output_dir: "data/signals"
+  horizons: [5, 15, 30, 60, 120]
+  poisson_warmup_signals: 10
+  poisson_ema_alpha: 0.1
+  poisson_min_lambda: 0.001
+  poisson_max_lambda: 0.5
+  summary_interval_seconds: 300
